@@ -27,7 +27,7 @@
     ['browse', 'Browse', 'Use the page normally (Esc)'],
     ['pick', 'Comment', 'Click any element to comment on it'],
     ['pen', 'Pen', 'Draw freehand'],
-    ['highlight', 'Highlight', 'Highlight an area'],
+    ['highlight', 'Highlighter', 'Highlight an area'],
     ['arrow', 'Arrow', 'Draw an arrow'],
     ['ellipse', 'Circle', 'Circle something'],
     ['rect', 'Box', 'Draw a box'],
@@ -63,6 +63,8 @@
     .hover[hidden] { display: none; }
     .label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 4px; max-width: 320px; padding: 2px 6px; border-radius: 4px; background: #0090ff; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .pin { cursor: pointer; pointer-events: auto; }
+    .badge { pointer-events: none; }
+    .badge text { font: 600 10px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
     .pin text { font-size: 12px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
     .bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: max-content; display: flex; align-items: center; gap: 4px; padding: 6px; background: #18181b; color: #ececef; border: 1px solid #34343a; border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / .4); pointer-events: auto; max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; }
     button { border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }
@@ -87,8 +89,6 @@
     .spacer { flex: 1; }
     .act { height: 28px; padding: 0 10px; color: #a1a1aa; }
     .act:hover { background: #2b2b30; color: #ececef; }
-    .primary { background: #e5484d; color: #fff; }
-    .primary:hover { background: #d13b40; color: #fff; }
     .danger:hover { color: #ff8589; }
     .notice { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); padding: 6px 10px; border-radius: 8px; background: #18181b; color: #ececef; border: 1px solid #34343a; max-width: 80vw; }
     .notice[hidden] { display: none; }
@@ -167,14 +167,11 @@
     ui.remove = make('button', 'act danger', row);
     ui.remove.textContent = 'Delete';
     make('span', 'spacer', row);
-    const cancel = make('button', 'act', row);
-    cancel.textContent = 'Cancel';
-    ui.save = make('button', 'act primary', row);
-    ui.save.textContent = 'Save';
+    ui.save = make('button', 'act', row);
+    ui.save.textContent = 'Done';
     ui.notice = make('div', 'notice', root);
     ui.notice.hidden = true;
 
-    cancel.addEventListener('click', closeCard);
     ui.save.addEventListener('click', saveCard);
     ui.remove.addEventListener('click', removeCard);
     ui.text.addEventListener('keydown', (e) => {
@@ -491,7 +488,6 @@
     ui.target.hidden = !ui.target.childNodes.length;
     syncTags();
     ui.text.value = S.editing.text || '';
-    ui.remove.hidden = Boolean(S.editing.isNew);
     ui.card.hidden = false;
     placeCard(S.elements.get(S.editing.id)?.el?.getBoundingClientRect() ?? { left: rect.x1, right: rect.x1, top: rect.y0 });
     ui.text.focus();
@@ -532,7 +528,8 @@
     const mark = S.editing;
     if (!mark) return;
     mark.text = ui.text.value.trim();
-    if (mark.kind === 'comment' && !mark.text) { ui.text.focus(); return; }
+    // A comment is its words: Done with none drops a new one, as in the app.
+    if (mark.kind === 'comment' && !mark.text) { if (mark.isNew) closeCard(); else ui.text.focus(); return; }
     delete mark.isNew;
     if (!S.marks.includes(mark)) S.marks.push(mark);
     S.editing = null;
@@ -544,6 +541,7 @@
   async function removeCard() {
     const mark = S.editing;
     if (!mark) return;
+    if (mark.isNew) { closeCard(); return; }
     S.editing = null;
     ui.card.hidden = true;
     S.marks = S.marks.filter((m) => m !== mark);
@@ -631,6 +629,19 @@
     return group;
   }
 
+  // The same dark numbered dot the app and the exported pages put on every mark.
+  function drawBadge(mark) {
+    const points = mark.doc.flat();
+    const x = Math.min(...points.map((p) => p[0]));
+    const y = Math.min(...points.map((p) => p[1]));
+    const group = svg('g', { class: 'badge' });
+    group.append(svg('circle', { cx: x, cy: y, r: 8.5, fill: '#18181b', stroke: '#fff', 'stroke-width': 1.5 }));
+    const label = svg('text', { x, y, fill: '#fff' });
+    label.textContent = mark.n;
+    group.append(label);
+    return group;
+  }
+
   function render() {
     ui.svg.replaceChildren();
     for (const mark of S.marks) {
@@ -643,6 +654,7 @@
           shape.addEventListener('click', () => openCard(mark, null));
           ui.svg.append(shape);
         }
+        if (mark.n) ui.svg.append(drawBadge(mark));
       }
     }
     place();

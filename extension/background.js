@@ -41,7 +41,12 @@ async function captureView(sender, view) {
 }
 
 const HANDLERS = {
-  hello: async (message, sender) => ({ active: Boolean((await activeTabs())[sender.tab.id]) }),
+  hello: async (message, sender) => {
+    const active = Boolean((await activeTabs())[sender.tab.id]);
+    // Chrome clears a tab's badge when it loads a new page, so put it back.
+    if (active) await chrome.action.setBadgeText({ tabId: sender.tab.id, text: 'ON' });
+    return { active };
+  },
   state: (message) => call(`/api/ext/state?url=${encodeURIComponent(message.url)}`),
   capture: (message, sender) => captureView(sender, message.view),
   mark: (message) => call('/api/ext/mark', { doc: message.doc, item: message.item }),

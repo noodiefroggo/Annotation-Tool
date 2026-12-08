@@ -126,6 +126,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .note.text { color: var(--c); padding: .1em; }
 .note.selected { outline: 2px dashed #5b9dff; outline-offset: 2px; }
+/* the mark's number, the same dark dot the exported pages carry */
+.num-badge { pointer-events: none; }
+.note .num-badge {
+  position: absolute; left: calc(var(--r) * -1); top: calc(var(--r) * -1);
+  width: calc(var(--r) * 2); height: calc(var(--r) * 2); display: grid; place-items: center;
+  border-radius: 50%; background: #18181b; box-shadow: 0 0 0 calc(var(--r) * .18) #fff;
+  color: #fff; font: 600 calc(var(--r) * 1.15) / 1 system-ui, sans-serif;
+}
 
 
 /* comment popover */
@@ -320,3 +328,25 @@ body.at-home #bar, body.at-home #body, body.at-home #liveBar { display: none; }
 #cloudFields[hidden] { display: none; }
 #sendTargetRow { margin-top: 10px; width: 100%; }
 #sendTargetRow select { flex: 1; min-width: 0; }
+
+/* website mode: parts that need the app, and parts only website mode shows */
+body[data-mode="browser"] .local-only { display: none !important; }
+body:not([data-mode="browser"]) .web-only { display: none !important; }
+.mode-note { margin: 12px 0 18px; padding: 10px 12px; color: var(--ink-2); background: var(--chrome-2); border: 1px solid var(--line); border-radius: 8px; line-height: 1.5; }
+.mode-note a { color: var(--ink); }
+.read-hint { color: var(--ink-3); font-size: 12px; }
+.any-claude { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+body[data-mode="browser"] .any-claude { margin-top: 10px; padding-top: 0; border-top: 0; }
+.any-head { margin: 0 0 8px; color: var(--ink-2); font-size: 12px; }
+.any-claude .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.any-claude .row button { min-width: 0; padding: 0 6px; white-space: normal; line-height: 1.15; }
+body[data-mode="browser"] .share-main { background: var(--ink); border-color: var(--ink); color: var(--chrome); }
+.card-wrap { position: relative; min-width: 0; }
+.card-delete { position: absolute; right: 6px; top: 6px; min-height: 28px; padding: 0 9px; background: var(--chrome); color: var(--ink-2); border: 1px solid var(--line); border-radius: 5px; font-size: 12px; opacity: 0; }
+@media (hover: none) { .card-delete { opacity: 1; } }
+.card-wrap:hover .card-delete, .card-delete:focus-visible { opacity: 1; }
+.card-delete:hover { color: var(--ink); border-color: var(--ink-3); }
+body[data-mode="browser"].dragging::after { content: "Drop a PDF or an image to open it"; }
+body[data-mode="browser"] .start > .file-button, .start > .file-button:last-child { margin-top: auto; }
+/* four start cards sit two by two, never three and one */
+body[data-mode="local"] .starts { grid-template-columns: repeat(auto-fit, minmax(max(300px, calc((100% - 12px) / 2)), 1fr)); }

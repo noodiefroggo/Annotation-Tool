@@ -20,24 +20,28 @@ const TOOLS = [
   ['text', 't', 'Text', '<path d="M3.5 5V3h11v2M9 3v12M6.5 15h5"/>'],
 ];
 const KIND_NAMES = {
-  pen: 'Pen', highlight: 'Highlight', arrow: 'Arrow', ellipse: 'Circle', rect: 'Box',
+  pen: 'Pen', highlight: 'Highlighter', arrow: 'Arrow', ellipse: 'Circle', rect: 'Box',
   sticky: 'Sticky note', text: 'Text', comment: 'Comment',
 };
 const LIGHT_COLORS = ['#f76b15', '#f5b700'];
 const TAGS = ['Bug', 'Feature', 'Enhancement'];
-const PAGE_LABELS = { pdf: 'Page', web: 'Snapshot', live: 'View', page: 'View' };
-const KIND_LABELS = { pdf: 'PDF', web: 'Snapshot', live: 'Live', page: 'Chrome' };
-const FILTERS = [['all', 'All'], ['pdf', 'PDFs'], ['web', 'Websites'], ['page', 'Chrome']];
+const PAGE_LABELS = { pdf: 'Page', web: 'Snapshot', live: 'View', page: 'View', image: 'Image' };
+const KIND_LABELS = { pdf: 'PDF', web: 'Snapshot', live: 'Live', page: 'Chrome', image: 'Image' };
+const FILTERS = [['all', 'All'], ['pdf', 'PDFs'], ['image', 'Images'], ['web', 'Websites'], ['page', 'Chrome']];
+const WEB_FILTERS = [['all', 'All'], ['pdf', 'PDFs'], ['image', 'Images']];
 const SYNC_MS = 3000;
 const SIZES = [2, 3.5, 7];
 const DRAG_KINDS = ['arrow', 'rect', 'ellipse'];
+const INK_KINDS = ['pen', 'highlight'];
 const INK_MERGE_MS = 1500;
+const MIN_INK = 3; // screen pixels; a click or a twitch is not a mark
 const INK_MERGE_GAP = 170;
 
 const S = {
-  doc: null, paths: null, items: [], tool: 'pen', color: COLORS[0][1], size: 1,
+  doc: null, paths: null, items: [], tool: 'comment', color: COLORS[0][1], size: 1,
   zoom: 1, fit: true, selected: null, editing: null, editBefore: null,
-  undo: [], redo: [], pages: {}, lastInk: null, action: null, saveTimer: null, dirty: false,
+  undo: [], redo: [], pages: {}, lastInk: null, action: null, saveTimer: null, dirty: false, noteTimer: null,
+  fresh: null,
   mode: 'doc', unsent: new Set(), lastSendText: '', rev: 0, docs: [], filter: 'all',
 };
 
@@ -45,6 +49,17 @@ const round = (v) => Math.round(v * 10) / 10;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const byId = (id) => S.items.find((a) => a.id === id);
 const makeId = () => Math.random().toString(36).slice(2, 10);
+const inBrowser = () => store?.mode === 'browser';
+
+// Addresses keep this page's own path, so the viewer works at / locally and under a site path.
+function appUrl(doc) {
+  const params = new URLSearchParams();
+  if (new URLSearchParams(location.search).get('mode') === 'browser') params.set('mode', 'browser');
+  if (doc) params.set('doc', doc);
+  const query = params.toString();
+  return `${location.pathname}${query ? `?${query}` : ''}`;
+}
+
 const nextNumber = () => S.items.reduce((max, a) => Math.max(max, a.n || 0), 0) + 1;
 
 const onColor = (color) => (LIGHT_COLORS.includes(color) ? '#1c2024' : '#fff');
@@ -158,7 +173,24 @@ function drawMark(a) {
     hit.setAttribute('stroke-width', hitWidth);
     g.append(hit);
   }
+  if (a.n) g.append(numberBadge(a));
   return g;
+}
+
+// The same dark numbered dot the exported pages carry, so "#4" in the notes is easy to find.
+function numberBadge(a) {
+  const [x0, y0] = bbox(a);
+  const r = 8.5 / S.zoom;
+  const badge = svg('g', { class: 'num-badge' });
+  badge.append(
+    svg('circle', { cx: x0, cy: y0, r, fill: '#18181b', stroke: '#fff', 'stroke-width': 1.5 / S.zoom }),
+    svg('text', {
+      x: x0, y: y0, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central',
+      'font-size': r * 1.15, 'font-weight': 600, 'font-family': 'system-ui, sans-serif',
+    }),
+  );
+  badge.lastChild.textContent = a.n;
+  return badge;
 }
 
 function drawNote(a) {
@@ -188,7 +220,12 @@ function drawNote(a) {
   const edge = document.createElement('div');
   edge.className = 'grip edge';
   edge.title = 'Drag to change the width';
-  el.append(area, corner, edge);
+  const num = document.createElement('span');
+  num.className = 'num-badge';
+  num.textContent = a.n;
+  num.setAttribute('aria-hidden', 'true');
+  num.style.setProperty('--r', `${8.5 / S.zoom}px`);
+  el.append(area, corner, edge, num);
   return el;
 }
 
@@ -240,7 +277,7 @@ function renderSide() {
     return;
   }
   const label = PAGE_LABELS[S.doc.meta.kind];
-  const sorted = [...S.items].sort((a, b) => a.page - b.page || bbox(a)[1] - bbox(b)[1]);
+  const sorted = [...S.items].sort((a, b) => a.page - b.page || (a.n || 0) - (b.n || 0));
   const fragment = document.createDocumentFragment();
   let current = null;
   for (const a of sorted) {
@@ -400,12 +437,21 @@ function newItem(kind, page, strokes, extra = {}) {
 
 function onDown(e, n) {
   if (e.button !== 0 || e.target.closest('#pop')) return;
+  clearTimeout(S.noteTimer);
   const grip = e.target.classList.contains('grip');
   if (S.editing && !grip && e.target.closest('.note.editing')) return;
   const p = toUnits(e, n);
   const noteEl = e.target.closest('.note');
   const noteId = noteEl?.dataset.id;
+  // With a note open, a click on the page for a click-to-place tool only closes the note, so
+  // finishing a note never leaves a stray empty comment or sticky behind.
+  const noteOpen = Boolean(S.editing) || document.activeElement === $('#popText');
   if (document.activeElement?.tagName === 'TEXTAREA') document.activeElement.blur();
+  if (noteOpen && !grip && ['comment', 'sticky', 'text'].includes(S.tool) && !noteEl) {
+    e.preventDefault();
+    select(null);
+    return;
+  }
 
   if (grip) {
     const a = byId(noteId);
@@ -454,6 +500,7 @@ function onDown(e, n) {
     commit(() => {
       const a = newItem('comment', n, [[p]], { size: round(13 / S.zoom) });
       S.items.push(a);
+      S.fresh = a.id;
       select(a.id, true);
     });
     return;
@@ -526,6 +573,8 @@ function onUp() {
   S.pages[act.n].draft.replaceChildren();
   const size = strokeSpan(act.points);
   if (DRAG_KINDS.includes(act.kind) && size < 5 / S.zoom) return;
+  if (INK_KINDS.includes(act.kind) && size < MIN_INK / S.zoom) return;
+  let added = null;
   commit(() => {
     const now = Date.now();
     const last = S.lastInk && byId(S.lastInk.id);
@@ -538,9 +587,21 @@ function onUp() {
       S.items.push(a);
       S.lastInk = act.kind === 'pen' ? { id: a.id, at: now } : null;
       S.lastMark = a.id;
+      added = a;
     }
     renderPage(act.n);
   });
+  askForNote(added || byId(S.lastMark), INK_KINDS.includes(act.kind));
+}
+
+// After a shape the note box opens with the cursor in it, so typing goes into the note
+// instead of the tool shortcuts. Ink waits until the hand stops, as strokes join for a moment.
+function askForNote(a, wait) {
+  clearTimeout(S.noteTimer);
+  if (!a) return;
+  const open = () => { if (!S.action && byId(a.id) && !S.editing) select(a.id, true); };
+  if (wait) S.noteTimer = setTimeout(open, INK_MERGE_MS);
+  else open();
 }
 
 function strokeSpan(points) {
@@ -562,11 +623,25 @@ function onDouble(e) {
 // ---------------------------------------------------------------- selection and notes
 
 function select(id, focus = false) {
+  if (S.fresh && S.fresh !== id) dropIfEmpty(S.fresh);
   S.selected = id;
   renderAll();
   const a = id && byId(id);
   if (a && a.kind !== 'sticky' && a.kind !== 'text') openPopover(a, focus);
   else closePopover();
+}
+
+// A comment exists for its words: one closed without any is removed, and leaves no undo step.
+function dropIfEmpty(id) {
+  S.fresh = null;
+  const a = byId(id);
+  if (!a || a.kind !== 'comment' || (a.text || '').trim()) return;
+  S.items = S.items.filter((item) => item !== a);
+  const now = snapshot();
+  while (S.undo.length && S.undo.at(-1) === now) S.undo.pop();
+  syncHistory();
+  renderSide();
+  touch();
 }
 
 function openPopover(a, focus) {
@@ -676,6 +751,7 @@ function restore(from, to) {
   to.push(snapshot());
   S.items = JSON.parse(from.pop());
   S.selected = null;
+  S.fresh = null;
   S.lastInk = null;
   closePopover();
   renderAll();
@@ -707,7 +783,7 @@ async function save() {
     if (!S.dirty) setStatus(`Saved, ${S.items.length} mark${S.items.length === 1 ? '' : 's'}`);
   } catch {
     S.dirty = true;
-    setStatus('Could not save. Is the server running?');
+    setStatus(inBrowser() ? 'Could not save. The browser may be out of space.' : 'Could not save. Is the server running?');
   }
 }
 
@@ -740,7 +816,7 @@ function syncTools() {
   const stage = $('#stage');
   stage.className = `tool-${S.tool}${S.tool === 'select' ? '' : ' drawing'}`;
   $('#liveBar').hidden = !isLiveDoc();
-  $('#refreshBtn').hidden = !S.doc || isLiveDoc() || S.doc.meta.kind === 'page';
+  $('#refreshBtn').hidden = !S.doc || inBrowser() || isLiveDoc() || ['page', 'image'].includes(S.doc.meta.kind);
 }
 
 function setColor(color) {
@@ -842,6 +918,38 @@ function onKey(e) {
 
 // ---------------------------------------------------------------- documents
 
+// Errors from the browser engine or the server, said in plain words with what to do next.
+const PLAIN_ERRORS = [
+  [/ERR_UNSAFE_PORT/, 'Browsers block that port for safety. Run the site on another port, such as 3000 or 8080.'],
+  [/ERR_CONNECTION_REFUSED|ECONNREFUSED/, 'Nothing is answering at that address. Check that the site or its dev server is running.'],
+  [/ERR_NAME_NOT_RESOLVED/, "That address couldn't be found. Check the spelling."],
+  [/ERR_INTERNET_DISCONNECTED/, 'This computer seems to be offline.'],
+  [/ERR_CERT|SSL/, "The site's security certificate isn't valid, so it can't be opened here."],
+  [/Timeout|timed out/i, 'The page took too long to load. Try again, or choose a longer wait under Options.'],
+  [/ERR_ABORTED|ERR_FAILED|ERR_/, "That page couldn't be loaded. Check the address and try again."],
+  [/^File not found/, "There's no file at that path. Check it, or use Choose a PDF instead."],
+  [/Could not start Edge or Chrome/, 'Capturing websites needs Microsoft Edge or Google Chrome on this computer.'],
+  [/Could not find anything to click that says: (.+)/, (m) => `Nothing on the page says "${m[1]}". Check the words under Options, Click first.`],
+  [/Failed to fetch|NetworkError|Load failed/, "The Annotate app isn't answering. Start it again, then retry."],
+];
+
+function plainError(err) {
+  const text = err?.message || String(err || '');
+  for (const [pattern, say] of PLAIN_ERRORS) {
+    const m = text.match(pattern);
+    if (m) return typeof say === 'function' ? say(m) : say;
+  }
+  return text || 'Something went wrong. Try again.';
+}
+
+function fieldError(input, text) {
+  const error = $('#openError');
+  error.textContent = text;
+  error.hidden = false;
+  input.setAttribute('aria-invalid', 'true');
+  input.focus();
+}
+
 function toast(text, ms = 0) {
   const el = $('#toast');
   clearTimeout(toast.timer);
@@ -852,6 +960,8 @@ function toast(text, ms = 0) {
 
 function showDoc(payload) {
   leaveHome();
+  // A file picker or the home page's fields keep focus otherwise, and tool keys would type there.
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   S.doc = payload;
   S.rev = payload.annotations.rev || 0;
   S.paths = payload.paths;
@@ -859,6 +969,7 @@ function showDoc(payload) {
   S.unsent = new Set(payload.unsent || []);
   if (inBrowse()) { S.mode = 'doc'; showLiveStage(false); }
   S.selected = null;
+  S.fresh = null;
   S.lastInk = null;
   S.undo = [];
   S.redo = [];
@@ -870,10 +981,11 @@ function showDoc(payload) {
   document.title = `${payload.meta.title} - Annotate`;
   $('#latestPath').textContent = payload.paths.latest;
   buildPages();
+  $('#stage').scrollTop = 0;
   syncHistory();
   syncTools();
   setStatus(`Saved, ${S.items.length} mark${S.items.length === 1 ? '' : 's'}`);
-  history.replaceState(null, '', `/?doc=${encodeURIComponent(payload.meta.id)}`);
+  history.replaceState(null, '', appUrl(payload.meta.id));
 }
 
 async function openLive(url) {
@@ -897,7 +1009,7 @@ async function openLive(url) {
   } catch (err) {
     showLiveStage(false);
     syncTools();
-    showHome(err.message);
+    showHome(plainError(err));
   }
 }
 
@@ -911,7 +1023,7 @@ async function openWith(body, message) {
     const payload = await store.openSource(body);
     showDoc(payload);
   } catch (err) {
-    showHome(err.message);
+    showHome(plainError(err));
   } finally {
     toast('');
     for (const b of [$('#openPdf'), $('#openWeb')]) b.disabled = false;
@@ -927,8 +1039,28 @@ async function uploadPdf(file) {
     showDoc(payload);
     toast('');
   } catch (err) {
-    toast(err.message, 5000);
+    toast(plainError(err), 6000);
   }
+}
+
+async function uploadImage(file) {
+  if (!file) return;
+  toast('Opening the image');
+  try {
+    await flush();
+    showDoc(await store.uploadImage(file));
+    toast('');
+  } catch (err) {
+    toast(plainError(err), 6000);
+  }
+}
+
+// Both modes take PDFs and images; the app also captures websites itself.
+function openFile(file) {
+  if (!file) return;
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) uploadPdf(file);
+  else if (/^image\//.test(file.type)) uploadImage(file);
+  else toast(`${file.name} isn't a PDF or an image.`, 5000);
 }
 
 async function flush() {
@@ -954,7 +1086,7 @@ async function showHome(error = '') {
   $('#sendBtn').hidden = true;
   $('#sendPop').hidden = true;
   document.title = 'Annotate';
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', appUrl());
   $('#openError').textContent = error;
   $('#openError').hidden = !error;
   const [{ docs }, app] = await Promise.all([store.listDocs(), store.getApp()]);
@@ -974,7 +1106,7 @@ function renderExtension(app) {
 
 function matchesFilter(doc) {
   if (S.filter === 'all') return true;
-  return S.filter === 'web' ? doc.kind === 'web' || doc.kind === 'live' : doc.kind === S.filter;
+  return S.filter === 'web' ? ['web', 'live'].includes(doc.kind) : doc.kind === S.filter;
 }
 
 function libraryCard(doc) {
@@ -1004,7 +1136,29 @@ function libraryCard(doc) {
   meta.textContent = `${doc.notes} mark${doc.notes === 1 ? '' : 's'} · ${when}`;
   card.append(shot, title, meta);
   card.addEventListener('click', () => loadDoc(doc.id));
-  return card;
+  const wrap = document.createElement('div');
+  wrap.className = 'card-wrap';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'card-delete';
+  remove.textContent = 'Delete';
+  remove.setAttribute('aria-label', `Delete ${doc.title}`);
+  remove.addEventListener('click', async () => {
+    const sure = inBrowser()
+      ? `Delete "${doc.title}" and its marks from this browser? This can't be undone.`
+      : `Delete "${doc.title}" and its marks? It moves to the trash folder in Annotate's data folder, where it can be recovered.`;
+    if (!confirm(sure)) return;
+    try {
+      await store.deleteDoc(doc.id);
+      S.docs = S.docs.filter((d) => d.id !== doc.id);
+      renderLibrary();
+      toast(`Deleted "${doc.title}"`, 3000);
+    } catch (err) {
+      toast(plainError(err), 5000);
+    }
+  });
+  wrap.append(card, remove);
+  return wrap;
 }
 
 function renderLibrary() {
@@ -1014,7 +1168,8 @@ function renderLibrary() {
   if (!docs.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = S.docs.length ? 'Nothing matches that.' : 'Everything you mark up is kept here.';
+    empty.textContent = !S.docs.length ? 'Everything you mark up is kept here.'
+      : query ? 'Nothing matches that search.' : 'Nothing of this type yet.';
     host.replaceChildren(empty);
     return;
   }
@@ -1023,7 +1178,7 @@ function renderLibrary() {
 
 function buildFilters() {
   const host = $('#libFilters');
-  for (const [id, label] of FILTERS) {
+  for (const [id, label] of inBrowser() ? WEB_FILTERS : FILTERS) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
@@ -1084,7 +1239,7 @@ async function refreshDoc() {
     $('#stage').scrollTop = top;
     toast('Updated. Your marks stayed where they were.', 3000);
   } catch (err) {
-    toast(err.message, 5000);
+    toast(plainError(err), 6000);
   }
 }
 
@@ -1101,21 +1256,37 @@ function bindUi() {
   });
   $('#openPdf').addEventListener('click', () => {
     const path = $('#pdfPath').value.trim();
-    if (path) openWith({ pdf: path }, 'Rendering pages');
+    if (!path) { fieldError($('#pdfPath'), 'Paste the path to a PDF first, or use Choose a PDF.'); return; }
+    openWith({ pdf: path }, 'Rendering pages');
   });
   $('#openLive').addEventListener('click', () => {
     const url = $('#webUrl').value.trim();
-    if (url) openLive(url);
+    if (!url) { fieldError($('#webUrl'), 'Type an address first, such as localhost:3000 or example.com.'); return; }
+    openLive(url);
   });
   $('#openWeb').addEventListener('click', () => {
     const url = $('#webUrl').value.trim();
-    if (!url) return;
+    if (!url) { fieldError($('#webUrl'), 'Type an address first, such as localhost:3000 or example.com.'); return; }
     const clicks = $('#webClicks').value.split(',');
     openWith({ url, clicks, width: Number($('#webWidth').value), wait: Number($('#webWait').value) }, 'Capturing the site, this takes a few seconds');
   });
+  for (const field of [$('#pdfPath'), $('#webUrl')]) {
+    field.addEventListener('input', () => {
+      field.removeAttribute('aria-invalid');
+      $('#openError').hidden = true;
+    });
+  }
   $('#pdfPath').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#openPdf').click(); } });
   $('#webUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#openLive').click(); } });
-  $('#pdfFile').addEventListener('change', (e) => uploadPdf(e.target.files[0]));
+  $('#pdfFile').addEventListener('change', (e) => { uploadPdf(e.target.files[0]); e.target.value = ''; });
+  $('#imageFile').addEventListener('change', (e) => { uploadImage(e.target.files[0]); e.target.value = ''; });
+  document.addEventListener('paste', (e) => {
+    if (S.doc || /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '')) return;
+    const file = [...e.clipboardData.files].find((f) => /^image\//.test(f.type));
+    if (!file) return;
+    e.preventDefault();
+    uploadImage(file);
+  });
   $('#undoBtn').addEventListener('click', () => restore(S.undo, S.redo));
   $('#redoBtn').addEventListener('click', () => restore(S.redo, S.undo));
   $('#zoomIn').addEventListener('click', () => setZoom(S.zoom * 1.2));
@@ -1172,14 +1343,13 @@ function bindUi() {
   document.addEventListener('drop', (e) => {
     e.preventDefault();
     document.body.classList.remove('dragging');
-    const file = e.dataTransfer.files[0];
-    if (!file) return;
-    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) uploadPdf(file);
-    else toast(`${file.name} isn't a PDF. Drop a PDF to open it.`, 5000);
+    openFile(e.dataTransfer.files[0]);
   });
 }
 
 async function start() {
+  store = await pickStore();
+  document.body.dataset.mode = store.mode;
   buildToolbar();
   buildFilters();
   buildTags();
@@ -1189,6 +1359,13 @@ async function start() {
   $('#side').hidden = innerWidth < 900;
   renderSide();
   const params = new URLSearchParams(location.search);
+  if (inBrowser()) {
+    const id = params.get('doc');
+    if (id) {
+      try { return await loadDoc(id); } catch { /* not in this browser */ }
+    }
+    return showHome();
+  }
   if (params.get('pdf')) return openWith({ pdf: params.get('pdf') }, 'Rendering pages');
   if (params.get('live')) return openLive(params.get('live'));
   if (params.get('url')) {
