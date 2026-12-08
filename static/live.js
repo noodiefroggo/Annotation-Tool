@@ -326,10 +326,106 @@ async function copySendText() {
   }
 }
 
+// ---------------------------------------------------------------- any Claude: copy and download
+
+const IMAGE_HINT = 'If an image comes with this, it shows the marked-up pages with each mark numbered.';
+
+function chosenMarks() {
+  const scope = document.querySelector('input[name="sendScope"]:checked').value;
+  const items = scope === 'all' ? S.items : S.items.filter((a) => S.unsent.has(a.id));
+  if (!S.items.length) throw new Error('There are no marks yet. Draw or comment first.');
+  if (!items.length) throw new Error('There are no new marks. Choose All marks to share them again.');
+  return items;
+}
+
+async function makeBundle(items) {
+  await flush();
+  const text = await store.getText(S.doc.meta.id).catch(() => ({}));
+  return buildBundle(S.doc.meta, items, text, $('#sendMessage').value);
+}
+
+async function afterShare(items, message) {
+  const reply = await store.markSent(S.doc.meta.id, items, [...S.unsent]);
+  S.unsent = new Set(reply.unsent);
+  syncSendCount();
+  renderSide();
+  toast(message, 6000);
+}
+
+// The clipboard write starts inside the click, with the content as a promise, so the browser
+// still counts it as the person's own action while the images are drawn.
+async function copyShare(kind) {
+  let items;
+  try {
+    items = chosenMarks();
+  } catch (err) {
+    toast(err.message, 4000);
+    return;
+  }
+  toast('Preparing');
+  const built = makeBundle(items);
+  let left = 0;
+  try {
+    if (kind === 'notes') {
+      const text = built.then((b) => new Blob([chatText(b.notes, IMAGE_HINT)], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]);
+    } else {
+      const image = built.then((b) => stackedPages(b.pageCanvases)).then((stack) => { left = stack.left; return stack.blob; });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
+    }
+  } catch (err) {
+    toast(err?.name === 'NotAllowedError' ? 'The browser blocked copying. Use Download zip instead.' : (err.message || 'Copying failed'), 6000);
+    return;
+  }
+  const what = kind === 'notes' ? 'Notes copied' : 'Marked-up pages copied';
+  const more = left ? ` ${left} page${left === 1 ? '' : 's'} did not fit, so the zip has them all.` : '';
+  afterShare(items, `${what}. Paste into any Claude chat.${more}`);
+}
+
+async function downloadShare() {
+  let items;
+  try {
+    items = chosenMarks();
+  } catch (err) {
+    toast(err.message, 4000);
+    return;
+  }
+  toast('Preparing the zip');
+  try {
+    const bundle = await makeBundle(items);
+    const zip = await makeZip(bundle.files);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(zip);
+    const slug = S.doc.meta.title.toLowerCase().replace(/\.\w+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'notes';
+    link.download = `annotate-${slug}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    afterShare(items, 'Downloaded. Attach the zip to a Claude chat, or unzip it and attach notes.md with the images.');
+  } catch (err) {
+    toast(err.message || 'The download failed', 6000);
+  }
+}
+
 function bindSend() {
+  $('#copyNotes').addEventListener('click', () => copyShare('notes'));
+  $('#copyImage').addEventListener('click', () => copyShare('image'));
+  $('#downloadZip').addEventListener('click', downloadShare);
   $('#sendBtn').addEventListener('click', openSend);
   $('#sendGo').addEventListener('click', sendToClaude);
   $('#sendClose').addEventListener('click', () => { $('#sendPop').hidden = true; });
+  // A click outside the open panel closes it. On the pages it does only that, so it can't
+  // draw a mark by accident; toolbar buttons still work.
+  window.addEventListener('pointerdown', (e) => {
+    const pop = $('#sendPop');
+    if (pop.hidden || e.target.closest('#sendPop, #sendBtn')) return;
+    if (!e.target.closest('#stage, #liveStage')) { pop.hidden = true; return; }
+    e.preventDefault();
+    e.stopPropagation();
+    pop.hidden = true;
+    const eat = (c) => { c.preventDefault(); c.stopPropagation(); };
+    window.addEventListener('click', eat, true);
+    window.addEventListener('pointerup', () => setTimeout(() => window.removeEventListener('click', eat, true)), { capture: true, once: true });
+  }, true);
   $('#sendTarget').addEventListener('change', syncCloudFields);
   $('#sendCopy').addEventListener('click', copySendText);
   $('#sendMessage').addEventListener('keydown', (e) => {

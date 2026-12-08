@@ -16,8 +16,9 @@ button { height: 32px; padding: 0 12px; border: 0; border-radius: 6px; color: in
 button:disabled { opacity: .55; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #5b9dff; outline-offset: 1px; }
 .wide { display: block; width: 100%; margin-top: 8px; }
-.primary { background: #e5484d; color: #fff; font-weight: 600; }
-.primary:hover:not(:disabled) { background: #d13b40; }
+/* The same buttons as the app: light main action, quiet secondary, red only for counts. */
+.primary { background: #ececef; color: #18181b; font-weight: 500; }
+.primary:hover:not(:disabled) { background: #fff; }
 .plain { background: #1f1f23; color: #ececef; }
 .plain:hover { background: #2b2b30; }
 #result { margin-top: 8px; overflow-wrap: anywhere; }

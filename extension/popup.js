@@ -24,6 +24,7 @@ function show(id) {
 
 function syncToggle() {
   $('#toggle').textContent = P.active ? 'Stop annotating' : 'Annotate this page';
+  $('#toggle').className = `${P.active ? 'plain' : 'primary'} wide`;
 }
 
 function syncCloud() {

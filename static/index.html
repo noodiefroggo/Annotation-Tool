@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Annotate</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
   <header id="bar">
@@ -47,22 +47,34 @@
     <div class="home-inner">
       <header class="home-head">
         <h1>Annotate</h1>
-        <p>Mark up a PDF or a website, then send it to Claude with screenshots and notes.</p>
+        <p><span class="local-only">Mark up a PDF, a screenshot or a website, then send it to Claude with your notes.</span><span class="web-only">Mark up a PDF or a screenshot, then send it to Claude with your notes.</span></p>
       </header>
+
+      <p class="mode-note web-only">Saved in this browser only. Your files never leave this computer.
+        <a href="https://github.com/noodiefroggo/Annotation-Tool#readme" target="_blank" rel="noopener">Install the Annotate app</a>
+        to capture websites, mark up your own Chrome and send straight to a chat.</p>
 
       <div class="starts">
         <article class="start">
           <h2>PDF</h2>
           <p>Drop a PDF anywhere on this page, or open one from this computer.</p>
           <label class="file-button">Choose a PDF<input id="pdfFile" type="file" accept="application/pdf,.pdf"></label>
-          <label class="field">
-            <span>Or paste its path</span>
-            <input id="pdfPath" type="text" spellcheck="false" placeholder="C:\path\to\file.pdf">
-          </label>
-          <div class="row"><button type="button" id="openPdf" class="secondary">Open path</button></div>
+          <div class="local-only">
+            <label class="field">
+              <span>Or paste its path</span>
+              <input id="pdfPath" type="text" spellcheck="false" placeholder="C:\path\to\file.pdf">
+            </label>
+            <div class="row"><button type="button" id="openPdf" class="secondary">Open path</button></div>
+          </div>
         </article>
 
         <article class="start">
+          <h2>Screenshot</h2>
+          <p>Paste a screenshot anywhere on this page with Ctrl+V, drop an image here, or choose one.</p>
+          <label class="file-button">Choose an image<input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        </article>
+
+        <article class="start local-only">
           <h2>Website</h2>
           <p>Use a built-in browser, or capture a whole page to mark up.</p>
           <label class="field">
@@ -97,7 +109,7 @@
           </details>
         </article>
 
-        <article class="start">
+        <article class="start local-only">
           <h2>Your real Chrome</h2>
           <p>Mark up the page you're on, signed in, with the source file on dev sites.</p>
           <p id="extStatus" class="ext-status"></p>
@@ -135,7 +147,8 @@
       <div id="noteList"></div>
       <footer id="sideFoot">
         <div id="status">No document</div>
-        <div id="readHint">Notes also stay in <code id="latestPath">data\LATEST.md</code></div>
+        <div id="readHint" class="local-only">Notes also stay in <code id="latestPath">data\LATEST.md</code></div>
+        <div class="read-hint web-only">Saved in this browser only</div>
       </footer>
     </aside>
   </div>
@@ -157,8 +170,8 @@
       <label><input type="radio" name="sendScope" value="all"> <span id="scopeAllLabel">All marks</span></label>
     </div>
     <textarea id="sendMessage" rows="3" placeholder="Anything to add? For example: fix these, then rebuild the PDF"></textarea>
-    <label id="sendTargetRow" class="inline">Send to <select id="sendTarget"></select></label>
-    <div id="cloudFields" hidden>
+    <label id="sendTargetRow" class="inline local-only">Send to <select id="sendTarget"></select></label>
+    <div id="cloudFields" class="local-only" hidden>
       <label class="field"><span>Cloud chat link</span>
         <input id="cloudLink" type="url" spellcheck="false" placeholder="https://claude.ai/code/session_...">
       </label>
@@ -166,18 +179,27 @@
         <input id="cloudRepo" type="text" spellcheck="false" placeholder="C:\path\to\project">
       </label>
     </div>
-    <p id="sendWho"></p>
+    <p id="sendWho" class="local-only"></p>
+    <div class="any-claude">
+      <p class="any-head"><span class="local-only">Or, for any Claude chat:</span><span class="web-only">Paste into any Claude chat, or attach the download:</span></p>
+      <div class="row">
+        <button type="button" id="copyNotes" class="secondary share-main">Copy notes</button>
+        <button type="button" id="copyImage" class="secondary">Copy marked-up pages</button>
+        <button type="button" id="downloadZip" class="secondary">Download zip</button>
+      </div>
+    </div>
     <div class="pop-row">
-      <button id="sendCopy" class="text" hidden>Copy message</button>
+      <button id="sendCopy" class="text local-only" hidden>Copy message</button>
       <span class="spacer"></span>
       <button id="sendClose" class="text">Close</button>
-      <button id="sendGo" class="primary">Send</button>
+      <button id="sendGo" class="primary local-only">Send</button>
     </div>
   </div>
 
   <div id="toast" role="status" hidden></div>
-  <script src="/static/store.js"></script>
-  <script src="/static/app.js"></script>
-  <script src="/static/live.js"></script>
+  <script src="static/store.js"></script>
+  <script src="static/app.js"></script>
+  <script src="static/export.js"></script>
+  <script src="static/live.js"></script>
 </body>
 </html>
